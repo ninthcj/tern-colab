@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.log
+client_secret.json
+accounts.json
+config.json
+state.json
+daemon.json

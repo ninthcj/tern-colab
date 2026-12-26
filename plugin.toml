@@ -1,0 +1,8 @@
+schema = 1
+id = "tern-colab"
+name = "Colab"
+version = "0.2.0"
+description = "Google Colab GPU/CU monitor, runtime manager, keep-alive, and sniper panel."
+icon = "cpu"
+window = "window.luau"
+styles = ["styles.css"]

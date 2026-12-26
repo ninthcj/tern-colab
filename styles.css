@@ -1,0 +1,302 @@
+/* tern-colab: native Tern aesthetic matching omp-usage details/panel tokens */
+[data-role='tern-colab.panel'] {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 20px 22px 28px;
+  font: 400 12.5px/18px var(--sans);
+  color: var(--t2);
+}
+
+[data-role='tern-colab.panel'] .tc-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 0 2px 10px;
+  border-bottom: 1px solid var(--l2);
+}
+
+[data-role='tern-colab.panel'] .tc-swatch {
+  flex: none;
+  width: 18px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: var(--accent);
+}
+
+[data-role='tern-colab.panel'] .tc-title {
+  font: 600 13.5px/18px var(--mono);
+  color: var(--t1);
+}
+
+[data-role='tern-colab.panel'] .tc-acct-email {
+  margin-left: auto;
+  font: 500 11px/16px var(--mono);
+  color: var(--t3);
+}
+
+[data-role='tern-colab.panel'] .tc-badge {
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font: 600 10px/20px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--t2);
+  background-color: var(--bg-4, var(--well));
+  box-shadow: 0 0 0 1px var(--l1);
+}
+
+[data-role='tern-colab.panel'] .tc-badge-ok {
+  color: var(--ok, #22c55e);
+  box-shadow: 0 0 0 1px var(--ok, #22c55e);
+}
+
+[data-role='tern-colab.panel'] .tc-badge-warn {
+  color: var(--warn, #f59e0b);
+  box-shadow: 0 0 0 1px var(--warn, #f59e0b);
+}
+
+[data-role='tern-colab.panel'] .tc-badge-bad {
+  color: var(--bad, #ef4444);
+  box-shadow: 0 0 0 1px var(--bad, #ef4444);
+}
+
+[data-role='tern-colab.panel'] .tc-badge-accent {
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+[data-role='tern-colab.panel'] .tc-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+[data-role='tern-colab.panel'] .tc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+[data-role='tern-colab.panel'] .tc-wells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+[data-role='tern-colab.panel'] .tc-well {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px 13px;
+  border-radius: 10px;
+  background-color: var(--bg-4, var(--well));
+  box-shadow:
+    0 0 0 1px var(--l1),
+    inset 0 1px 0 var(--glass-hi);
+}
+
+[data-role='tern-colab.panel'] .tc-micro {
+  font: 600 10px/14px var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+
+[data-role='tern-colab.panel'] .tc-metric-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+[data-role='tern-colab.panel'] .tc-big {
+  font: 600 22px/26px var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--t1);
+}
+
+[data-role='tern-colab.panel'] .tc-unit {
+  font: 500 10.5px/14px var(--mono);
+  color: var(--t3);
+}
+
+[data-role='tern-colab.panel'] .tc-sub {
+  font: 500 11px/16px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--t3);
+}
+
+[data-role='tern-colab.panel'] .tc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+[data-role='tern-colab.panel'] .tc-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid var(--l2);
+}
+
+[data-role='tern-colab.panel'] .tc-rt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px 14px;
+  border-radius: 10px;
+  background-color: var(--bg-4, var(--well));
+  box-shadow:
+    0 0 0 1px var(--l1),
+    inset 0 1px 0 var(--glass-hi);
+}
+
+[data-role='tern-colab.panel'] .tc-rt-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+[data-role='tern-colab.panel'] .tc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background-color: var(--bg-4, var(--well));
+  box-shadow:
+    0 0 0 1px var(--l1),
+    inset 0 1px 0 var(--glass-hi);
+}
+
+[data-role='tern-colab.panel'] .tc-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+[data-role='tern-colab.panel'] .tc-row-title {
+  font: 600 12.5px/18px var(--mono);
+  color: var(--t1);
+}
+
+[data-role='tern-colab.panel'] .tc-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+[data-role='tern-colab.panel'] .tc-actions-wrap {
+  flex-wrap: wrap;
+}
+
+[data-role='tern-colab.panel'] .tc-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 4px;
+  border-top: 1px solid var(--l2);
+}
+
+[data-role='tern-colab.panel'] .tc-meter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+[data-role='tern-colab.panel'] .tc-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+[data-role='tern-colab.panel'] .tc-track {
+  height: 5px;
+  border-radius: 3px;
+  background-color: var(--l2);
+  overflow: hidden;
+}
+
+[data-role='tern-colab.panel'] .tc-fill {
+  height: 5px;
+  border-radius: 3px;
+  background-color: var(--accent);
+}
+
+[data-role='tern-colab.panel'] .tc-fill-ok {
+  background-color: var(--ok, #22c55e);
+}
+
+[data-role='tern-colab.panel'] .tc-fill-warn {
+  background-color: var(--warn, #f59e0b);
+}
+
+[data-role='tern-colab.panel'] .tc-fill-bad {
+  background-color: var(--bad, #ef4444);
+}
+
+[data-role='tern-colab.panel'] .tc-error {
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--bad, #ef4444);
+  background-color: var(--bg-4, var(--well));
+  box-shadow: 0 0 0 1px var(--bad, #ef4444);
+  font: 500 11.5px/16px var(--mono);
+}
+
+[data-role='tern-colab.panel'] .tc-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 10px;
+  background-color: var(--bg-4, var(--well));
+  box-shadow: 0 0 0 1px var(--l1);
+}
+
+[data-role='tern-colab.panel'] .tc-logs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: var(--bg-4, var(--well));
+  box-shadow: 0 0 0 1px var(--l1);
+  font: 400 11px/16px var(--mono);
+  color: var(--t2);
+}
+
+[data-role='tern-colab.panel'] .tc-log-ok {
+  color: var(--ok, #22c55e);
+}
+
+[data-role='tern-colab.panel'] .tc-log-warn {
+  color: var(--warn, #f59e0b);
+}
+
+[data-role='tern-colab.dock'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
