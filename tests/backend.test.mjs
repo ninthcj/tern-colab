@@ -270,8 +270,14 @@ test('daemon aggregates multi-account overview, runs cross-account keepalive/cre
     }
     if (u.includes('/v1beta/runtimes') && method === 'POST') {
       assignCalls += 1;
+      if (sniperMode === 'out_of_stock') {
+        return jsonRes({
+          done: true,
+          error: { code: 8, message: 'CreateAssignment: generic::resource_exhausted: assignWithRetry: context deadline exceeded' },
+        });
+      }
       if (sniperMode === '429_then_ok' && assignCalls === 1) {
-        return jsonRes({ error: { message: 'RESOURCE_EXHAUSTED: quota exceeded' } }, 429);
+        return jsonRes({ error: { message: 'HTTP 429 Too Many Requests' } }, 429);
       }
       return jsonRes({ done: true, response: { name: 'runtimes/rt-created' } });
     }
@@ -359,7 +365,22 @@ test('daemon aggregates multi-account overview, runs cross-account keepalive/cre
       assert.equal(ka.pinged, 2);
       assert.match(ka.ws_summary, /execute_silent/);
 
-      // Sniper hits 429 on first attempt -> triggers exponential backoff > interval_sec
+      // Regression: ordinary out-of-stock LRO resource_exhausted must NOT trigger 429 backoff
+      sniperMode = 'out_of_stock';
+      await call('/sniper/start', 'POST', {
+        spec: { variant: 'VARIANT_GPU', accelerator: 'G4', shape: 'SHAPE_STANDARD' },
+        interval_sec: 20,
+        account_id: 'bob@example.com',
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      const stOos = await call('/state', 'GET');
+      assert.equal(stOos.state.sniper.rate_limit_streak, 0);
+      assert.equal(stOos.state.sniper.backoff_sec, 0);
+      await call('/sniper/stop');
+
+      // Sniper hits real HTTP 429 on first attempt -> triggers exponential backoff > interval_sec
+      assignCalls = 0;
+      sniperMode = '429_then_ok';
       const snipe = await call('/sniper/start', 'POST', {
         spec: { variant: 'VARIANT_GPU', accelerator: 'NVIDIA_A100', shape: 'SHAPE_HIGHMEM' },
         interval_sec: 15,

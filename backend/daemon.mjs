@@ -16,10 +16,13 @@ const KEEPALIVE_INTERVAL_MS = 4 * 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function isRateLimitError(err, message = '') {
-  const status = Number(err?.status || err?.code || 0);
+  const status = Number(err?.status || 0);
   if (status === 429) return true;
   const text = String(message || err?.message || '');
-  return /\b429\b|RESOURCE_EXHAUSTED|RATE_LIMIT|Too Many Requests|quota/i.test(text);
+  // Colab returns gRPC resource_exhausted inside LRO op.error for normal out-of-stock GPUs;
+  // only back off on genuine HTTP 429 / rate-limit throttling.
+  if (/CreateAssignment:|assignWithRetry:/i.test(text)) return false;
+  return /\b429\b|RATE_LIMIT|rateLimitExceeded|Too Many Requests/i.test(text);
 }
 
 function sanitizeRuntime(rt) {
