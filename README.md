@@ -10,9 +10,10 @@ A native [Tern](https://github.com/can1357/tern) plugin and standalone MCP backe
   - **Accounts**: multi-account summary, Switch, Re-auth, Rename, per-account `client_secret.json` binding, Remove, and optional read-only import from `agy-colab-panel`.
   - **Settings**: 4-minute WebSocket keep-alive (silent execute on idle kernels, `kernel_info` on busy kernels), custom sniper poll interval (`15s`–`300s`), built-in **No-TUN Proxy Engine** (HTTP/HTTPS/SOCKS5, auto-detect local proxies, connectivity & latency test, automatic external-proxy backoff), and OAuth client management.
 - **Status Bar & Widget Bar**: live accelerator / multi-account CU status with hover card and quick actions (`Open Panel`, `Keep-Alive`, `Refresh`), plus commands (`Colab: Switch Account`, `Colab: Toggle Keep-Alive`, `Colab: Detect & Test Proxy`).
-- **Bundled MCP Servers (for OMP / MCP clients)**:
-  - `backend/mcp-official-bridge.mjs`: Stdio-to-HTTP OAuth bridge for Google Colab's official MCP (`https://colaboratory.googleapis.com/mcp`), reusing `tern-colab`'s credentials, single-flight token refresh, and no-TUN proxy engine (with per-account `Mcp-Session-Id` isolation and automatic `execute_code` `executionId` generation).
-  - `backend/mcp-sniper.mjs`: Standalone MCP server backed by the `tern-colab` daemon (`colab_panel_overview`, `colab_accounts_switch`, `colab_panel_specs`, `colab_runtime_create`, `colab_sniper_start`, `colab_sniper_stop`, `colab_sniper_status`, `colab_runtime_keepalive`, `colab_runtime_delete`, `colab_proxy_status`).
+- **Bundled Agent-Optimized MCP Servers & Skill (for OMP / MCP clients)**:
+  - `backend/mcp-official-bridge.mjs`: Stdio-to-HTTP OAuth bridge for Google Colab's official MCP (`https://colaboratory.googleapis.com/mcp`), reusing `tern-colab`'s credentials, single-flight token refresh, and no-TUN proxy engine; deduplicates overlapping management tools (exposes 6 execution/session tools by default; set `COLAB_MCP_EXPOSE_ALL=1` to expose all) and auto-generates `execute_code` `executionId`.
+  - `backend/mcp-sniper.mjs`: Consolidated 8-tool MCP server (`colab_panel_overview`, `colab_accounts_switch`, `colab_panel_specs`, `colab_runtime_create`, `colab_sniper`, `colab_runtime_keepalive`, `colab_runtime_delete`, `colab_proxy_status`) with compact responses and actionable `retryable`/`next_action` hints.
+  - `skills/tern-colab/SKILL.md`: Concise agent operating playbook (symlink to `~/.agents/skills/tern-colab`).
 
 ## Install
 

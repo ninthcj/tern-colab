@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 /**
- * Standalone Colab Sniper, Runtime, Multi-Account & Proxy MCP Server
+ * Agent-optimized Colab Lifecycle, Sniper, Multi-Account & Proxy MCP Server
  * backed by tern-colab's detached local daemon.
  *
  * Single source of truth shared between OMP and Tern Colab panel:
- * - Auto-starts tern-colab daemon on demand via ./cli.mjs callDaemon().
- * - Real-time bidirectional sync with the Tern Colab panel.
+ * - Compact token-efficient responses by default.
+ * - Actionable retryable/next_action hints on allocation/auth failures.
+ * - Consolidated 8-tool surface (plus legacy sniper aliases for backwards compat).
  */
 
 import readline from 'node:readline';
 import { callDaemon } from './cli.mjs';
 
 const SERVER_NAME = 'colab-panel-sniper';
-const SERVER_VERSION = '2.2.0-tern-colab';
+const SERVER_VERSION = '2.3.0-agent-opt';
 
 export function resolveTargetSpec(args = {}) {
   let accelerator = String(args.accelerator || '').trim().toUpperCase();
@@ -37,125 +38,211 @@ export function resolveTargetSpec(args = {}) {
   return { variant, accelerator, shape };
 }
 
+function summarizeRuntime(rt) {
+  const m = rt.metrics || {};
+  const g0 = Array.isArray(m.gpus) && m.gpus[0] ? m.gpus[0] : null;
+  return {
+    name: rt.name,
+    label: rt.label,
+    state: rt.state,
+    account_id: rt.account_id || '',
+    account_label: rt.account_label || '',
+    region: rt.region || '',
+    cu_per_hour: rt.cu_per_hour ?? null,
+    idle_remaining_sec: typeof m.idle_remaining_sec === 'number' ? m.idle_remaining_sec : null,
+    busy_kernels: typeof m.busy_kernels === 'number' ? m.busy_kernels : null,
+    cpu_pct: typeof m.cpu_pct === 'number' ? m.cpu_pct : null,
+    ram_pct: typeof m.ram?.pct === 'number' ? m.ram.pct : null,
+    gpu_vram_pct: typeof g0?.mem_pct === 'number' ? g0.mem_pct : null,
+    gpu_util_pct: typeof g0?.util_pct === 'number' ? g0.util_pct : null,
+  };
+}
+
+function summarizeOverview(state, { includeSpecs = false } = {}) {
+  const s = state || {};
+  const accounts = (s.accounts || []).map((a) => ({
+    id: a.id,
+    label: a.label,
+    active: a.active,
+    usable: a.usable,
+    tier: a.tier,
+    balance: a.balance,
+    hourly_rate: a.hourly_rate,
+    active_runtimes: a.active_runtimes,
+    ...(a.error ? { error: a.error } : {}),
+  }));
+  const sniper = s.sniper
+    ? {
+        running: s.sniper.running,
+        account_id: s.sniper.account_id,
+        target: s.sniper.target?.label || null,
+        attempts: s.sniper.attempts,
+        backoff_sec: s.sniper.backoff_sec || 0,
+        status_text: s.sniper.status_text,
+        last_acquired_label: s.sniper.last_acquired_label || '',
+        recent_logs: (s.sniper.logs || []).slice(0, 5),
+      }
+    : null;
+  const out = {
+    ok: true,
+    active_account: s.active_account,
+    tier: s.tier,
+    total_balance: s.total_balance ?? s.ccu?.balance ?? null,
+    total_hourly_rate: s.total_hourly_rate ?? s.ccu?.hourly_rate ?? 0,
+    accounts,
+    all_runtimes: (s.all_runtimes || s.runtimes || []).map(summarizeRuntime),
+    specs_count: (s.specs || []).length,
+    keep_alive: s.keep_alive
+      ? {
+          enabled: s.keep_alive.enabled,
+          runs: s.keep_alive.runs,
+          last_ws_summary: s.keep_alive.last_ws_summary || '',
+          last_error: s.keep_alive.last_error || '',
+        }
+      : null,
+    sniper,
+    proxy_mode: s.proxy?.effective_mode || 'direct',
+    ...(s.error ? { error: s.error } : {}),
+  };
+  if (includeSpecs) {
+    out.specs = (s.specs || []).filter((sp) => sp.eligible !== false);
+  }
+  return out;
+}
+
+function classifyErrorHint(errorMsg) {
+  const msg = String(errorMsg || '');
+  if (/429|RESOURCE_EXHAUSTED|capacity|unavailable|quota/i.test(msg)) {
+    return {
+      retryable: true,
+      next_action: 'Use colab_sniper(action="start", ...) to queue in background with 429 backoff, or pick another spec via colab_panel_specs.',
+    };
+  }
+  if (/401|403|No Colab account|Needs sign-in|auth/i.test(msg)) {
+    return {
+      retryable: false,
+      next_action: 'Ask the user to sign in or re-authorize in the Tern Colab Panel (Shift+Alt+C -> Accounts).',
+    };
+  }
+  return { retryable: false, next_action: '' };
+}
+
 export const TOOLS = [
   {
     name: 'colab_panel_overview',
     description:
-      '获取 Colab 多账号完整概览（与 Tern 面板实时同步）：订阅等级、总 CU 余额与烧卡速率、跨账号全部活跃实例（含区域/空闲倒计时/硬件遥测）、可用规格、WS 保活状态、代理状态及抢卡进度。',
+      'Get compact multi-account Colab overview (total CU, burn rate, active runtimes with region/TTL/GPU usage, keep-alive, sniper, proxy mode). Call this first before creating or deleting runtimes.',
     inputSchema: {
       type: 'object',
       properties: {
-        manual: { type: 'boolean', description: '是否强制刷新最新状态，默认 true。' },
-        account: { type: 'string', description: '可选：若指定且不同于当前账号，先切换到该账号再刷新。' },
+        manual: { type: 'boolean', description: 'Force live refresh (default true). Set false for instant cached read.' },
+        account: { type: 'string', description: 'Optional: switch active account before refreshing.' },
+        include_specs: { type: 'boolean', description: 'Include eligible specs inline (default false; use colab_panel_specs when needed).' },
       },
     },
   },
   {
     name: 'colab_accounts_switch',
-    description: '列出所有已配置 Colab 账号的实时 CU/订阅/实例摘要，或切换当前激活账号（与 Tern 面板和 google-colab MCP 同步）。',
+    description: 'List all configured Colab accounts (CU, tier, active runtimes) or switch the active account.',
     inputSchema: {
       type: 'object',
       properties: {
-        account: { type: 'string', description: '可选：要切换到的账号邮箱或别名；留空仅列出账号状态。' },
+        account: { type: 'string', description: 'Optional: account email or label to switch to. Omit to list only.' },
       },
     },
   },
   {
     name: 'colab_panel_specs',
-    description: '列出指定或当前 Colab 账号可申请的所有 GPU / TPU / CPU 算力规格（variant, accelerator, shape）。',
+    description: 'List available GPU/TPU/CPU specs (variant, accelerator, shape) for the active or specified account.',
     inputSchema: {
       type: 'object',
       properties: {
-        account: { type: 'string', description: '可选：指定查询的账号邮箱或别名（无需切换全局激活账号）。' },
+        account: { type: 'string', description: 'Optional: query a specific account without switching active account.' },
+        eligible_only: { type: 'boolean', description: 'Only return eligible specs (default true).' },
       },
     },
   },
   {
     name: 'colab_runtime_create',
-    description: '单次直接创建一个 Colab GPU/TPU/CPU 运行时实例并等待分配完成（不进入循环抢卡队列）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        accelerator: { type: 'string', description: '目标加速器，如 G4 / A100 / L4 / T4 / H100 / V5E1 / V6E1 / NONE。' },
-        shape: {
-          type: 'string',
-          description: '内存规格：SHAPE_STANDARD 或 SHAPE_HIGHMEM（兼容 STANDARD / HIGHMEM），默认 SHAPE_STANDARD。',
-          enum: ['SHAPE_STANDARD', 'SHAPE_HIGHMEM', 'STANDARD', 'HIGHMEM'],
-        },
-        variant: { type: 'string', description: '运行时变体，如 VARIANT_GPU / VARIANT_TPU / VARIANT_CPU，留空自动推断。' },
-        account: { type: 'string', description: '可选：指定创建实例的目标账号（不修改全局激活账号）。' },
-      },
-      required: ['accelerator'],
-    },
-  },
-  {
-    name: 'colab_sniper_start',
     description:
-      '启动后台排队抢算力任务（由 tern-colab daemon 持久运行，含 429 指数退避，与 Tern 面板实时同步，抢到后自动停止）。支持 G4、A100、L4、T4、H100、TPU、CPU。',
+      'Create a Colab GPU/TPU/CPU runtime once and return its runtime.name directly (ready for google-colab:create_session). If capacity is full, use colab_sniper instead of manual retries.',
     inputSchema: {
       type: 'object',
       properties: {
-        accelerator: { type: 'string', description: '目标加速器，如 G4 / A100 / L4 / T4 / H100 / V5E1 / V6E1 / NONE。' },
+        accelerator: { type: 'string', description: 'Accelerator: G4, A100, L4, T4, H100, V5E1, V6E1, or NONE (CPU).' },
         shape: {
           type: 'string',
-          description: '内存规格：SHAPE_STANDARD 或 SHAPE_HIGHMEM（兼容 STANDARD / HIGHMEM），默认 SHAPE_STANDARD。',
+          description: 'Memory shape: SHAPE_STANDARD (default) or SHAPE_HIGHMEM (accepts STANDARD / HIGHMEM).',
           enum: ['SHAPE_STANDARD', 'SHAPE_HIGHMEM', 'STANDARD', 'HIGHMEM'],
         },
-        variant: { type: 'string', description: '运行时变体，如 VARIANT_GPU / VARIANT_TPU / VARIANT_CPU，留空自动推断。' },
-        interval: { type: 'number', description: '重试间隔秒数（15~300），默认 30 秒。' },
-        account: { type: 'string', description: '可选：指定抢卡目标账号（不修改全局激活账号）。' },
+        variant: { type: 'string', description: 'Optional: VARIANT_GPU / VARIANT_TPU / VARIANT_CPU (auto-inferred).' },
+        account: { type: 'string', description: 'Optional: target account email/label (does not change active account).' },
       },
       required: ['accelerator'],
     },
   },
   {
-    name: 'colab_sniper_stop',
-    description: '立即停止当前正在运行的后台排队抢算力任务。',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'colab_sniper_status',
-    description: '查询当前排队抢算力任务的实时状态、已尝试次数、退避秒数、最近错误、已抢到的实例信息以及最近日志。',
-    inputSchema: { type: 'object', properties: {} },
+    name: 'colab_sniper',
+    description:
+      'Control the persistent background GPU/TPU sniper queue (with automatic 429 exponential backoff, synced with Tern Panel).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          description: 'start, stop, or status (default status).',
+          enum: ['start', 'stop', 'status'],
+        },
+        accelerator: { type: 'string', description: 'Required when action="start": e.g. A100, L4, T4, H100, G4, V5E1.' },
+        shape: {
+          type: 'string',
+          description: 'Optional for action="start": SHAPE_STANDARD or SHAPE_HIGHMEM.',
+          enum: ['SHAPE_STANDARD', 'SHAPE_HIGHMEM', 'STANDARD', 'HIGHMEM'],
+        },
+        variant: { type: 'string', description: 'Optional for action="start" (auto-inferred).' },
+        interval: { type: 'number', description: 'Optional retry interval in seconds (15-300, default 30).' },
+        account: { type: 'string', description: 'Optional target account for action="start".' },
+      },
+    },
   },
   {
     name: 'colab_runtime_keepalive',
-    description: '开启/关闭后台自动保活，或立即对全部/指定 Colab 实例执行一次真 WebSocket 心跳保活（重置 90 分钟空闲计时器）。',
+    description: 'Toggle 4-minute background keep-alive or trigger an immediate WebSocket heartbeat (resets 90m idle timer).',
     inputSchema: {
       type: 'object',
       properties: {
-        enabled: { type: 'boolean', description: '可选：是否开启后台定时自动保活。' },
-        trigger: { type: 'boolean', description: '是否立即触发一次保活心跳，默认 true。' },
-        account: { type: 'string', description: '可选：仅对指定账号的实例执行保活。' },
-        runtime_name: { type: 'string', description: '可选：仅对指定实例名执行保活。' },
+        enabled: { type: 'boolean', description: 'Optional: enable/disable background keep-alive timer.' },
+        trigger: { type: 'boolean', description: 'Trigger an immediate WS heartbeat (default true).' },
+        account: { type: 'string', description: 'Optional: limit heartbeat to one account.' },
+        runtime_name: { type: 'string', description: 'Optional: limit heartbeat to one runtime name.' },
       },
     },
   },
   {
     name: 'colab_runtime_delete',
-    description: '释放/删除指定的 Colab 运行时实例（支持跨账号定向删除，无需切换全局激活账号）。',
+    description: 'Delete/release a Colab runtime to stop CU billing (supports cross-account deletion). Always delete idle GPUs when finished.',
     inputSchema: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: '实例名称，如 runtimes/xxx 或 xxx。' },
-        account: { type: 'string', description: '可选：实例所属账号邮箱或别名。' },
+        name: { type: 'string', description: 'Runtime name, e.g. runtimes/xxx.' },
+        account: { type: 'string', description: 'Optional: owning account email or label.' },
       },
       required: ['name'],
     },
   },
   {
     name: 'colab_proxy_status',
-    description: '查看当前免 TUN 代理状态、自动扫描本地可用代理，或测试代理到 Colab API 的连通性与延迟。',
+    description: 'Inspect no-TUN proxy status, auto-detect local proxies, or test proxy connectivity/latency to Colab.',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          description: '操作类型：status（仅查询）、detect（扫描本地代理）、test（测试当前或指定代理连通性），默认 status。',
+          description: 'status (default), detect, or test.',
           enum: ['status', 'detect', 'test'],
         },
-        url: { type: 'string', description: '可选：仅 action=test 时测试指定代理 URL。' },
-        apply: { type: 'boolean', description: '可选：仅 action=detect 时是否自动应用推荐代理。' },
+        url: { type: 'string', description: 'Optional proxy URL when action="test".' },
+        apply: { type: 'boolean', description: 'Auto-apply recommended proxy when action="detect".' },
       },
     },
   },
@@ -169,6 +256,33 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
     return res;
   }
 
+  async function runSniperAction(action, args = {}) {
+    if (action === 'start') {
+      const spec = resolveTargetSpec(args);
+      const intervalSec = args.interval !== undefined ? Math.max(15, Math.min(300, Number(args.interval) || 30)) : undefined;
+      const res = await daemonCall('/sniper/start', {
+        body: {
+          spec,
+          interval_sec: intervalSec,
+          account_id: args.account || null,
+        },
+      });
+      if (!res?.ok) {
+        const errMsg = res?.error || 'Failed to start sniper';
+        return { ok: false, error: errMsg, ...classifyErrorHint(errMsg) };
+      }
+      return { ok: true, queue: res.state?.sniper || null };
+    }
+    if (action === 'stop') {
+      const res = await daemonCall('/sniper/stop', { method: 'POST' });
+      if (!res?.ok) return { ok: false, error: res?.error || 'Failed to stop sniper' };
+      return { ok: true, queue: res.state?.sniper || null };
+    }
+    const res = await daemonCall('/state', { method: 'GET' });
+    if (!res?.ok) return { ok: false, error: res?.error || 'Failed to read sniper status' };
+    return { ok: true, queue: res.state?.sniper || null };
+  }
+
   async function handleToolCall(name, args = {}) {
     switch (name) {
       case 'colab_panel_overview': {
@@ -180,8 +294,11 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
         } else {
           res = await daemonCall('/refresh', { method: 'POST', timeoutMs: 30_000 });
         }
-        if (!res?.ok) return { ok: false, error: res?.error || 'Failed to get overview from tern-colab daemon' };
-        return { ok: true, mode: 'tern-colab-daemon', ...res.state };
+        if (!res?.ok) {
+          const errMsg = res?.error || 'Failed to get overview from tern-colab daemon';
+          return { ok: false, error: errMsg, ...classifyErrorHint(errMsg) };
+        }
+        return summarizeOverview(res.state, { includeSpecs: args.include_specs === true });
       }
 
       case 'colab_accounts_switch': {
@@ -189,21 +306,18 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
           const res = await maybeSwitchAccount(args.account);
           return {
             ok: true,
-            mode: 'tern-colab-daemon',
             active_account: res.state?.active_account,
             total_balance: res.state?.total_balance ?? null,
-            accounts: res.state?.accounts,
-            state: res.state,
+            accounts: (res.state?.accounts || []).map(({ specs: _omit, ...rest }) => rest),
           };
         }
         const res = await daemonCall('/state', { method: 'GET' });
         if (!res?.ok) return { ok: false, error: res?.error || 'Failed to read accounts' };
         return {
           ok: true,
-          mode: 'tern-colab-daemon',
           active_account: res.state?.active_account,
           total_balance: res.state?.total_balance ?? null,
-          accounts: res.state?.accounts || [],
+          accounts: (res.state?.accounts || []).map(({ specs: _omit, ...rest }) => rest),
         };
       }
 
@@ -213,24 +327,30 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
           res = await daemonCall('/refresh', { method: 'POST', timeoutMs: 30_000 });
         }
         if (!res?.ok) return { ok: false, error: res?.error || 'Failed to list specs' };
+        const eligibleOnly = args.eligible_only !== false;
+        let specs = res.state?.specs || [];
+        let account = res.state?.active_account?.email || res.state?.active_account?.id || '';
         if (args.account) {
           const q = String(args.account).trim().toLowerCase();
           const hit = (res.state?.accounts || []).find(
             (a) => a.id?.toLowerCase() === q || a.email?.toLowerCase() === q || a.label?.toLowerCase() === q
           );
           if (!hit) return { ok: false, error: `Account not found: ${args.account}` };
-          return {
-            ok: true,
-            mode: 'tern-colab-daemon',
-            account: hit.email || hit.id,
-            specs: hit.specs || [],
-          };
+          account = hit.email || hit.id;
+          specs = hit.specs || [];
         }
+        if (eligibleOnly) specs = specs.filter((sp) => sp.eligible !== false);
         return {
           ok: true,
-          mode: 'tern-colab-daemon',
-          account: res.state?.active_account?.email || res.state?.active_account?.id || '',
-          specs: res.state?.specs || [],
+          account,
+          specs: specs.map((sp) => ({
+            key: sp.key,
+            label: sp.label,
+            variant: sp.variant,
+            accelerator: sp.accelerator,
+            shape: sp.shape,
+            ...(eligibleOnly ? {} : { eligible: sp.eligible !== false }),
+          })),
         };
       }
 
@@ -240,48 +360,40 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
           body: { spec, account_id: args.account || null },
           timeoutMs: 190_000,
         });
-        if (!res?.ok) return { ok: false, error: res?.error || 'Failed to create runtime' };
+        if (!res?.ok) {
+          const errMsg = res?.error || 'Failed to create runtime';
+          return { ok: false, error: errMsg, ...classifyErrorHint(errMsg) };
+        }
         return {
           ok: true,
-          mode: 'tern-colab-daemon',
           label: res.label,
           account_id: res.account_id,
-          all_runtimes: res.state?.all_runtimes || res.state?.runtimes || [],
+          runtime: res.runtime ? summarizeRuntime(res.runtime) : null,
+          next_action: res.runtime?.name
+            ? `Pass runtimeName="${res.runtime.name}" to google-colab:create_session to run code; delete with colab_runtime_delete when finished.`
+            : '',
         };
       }
 
-      case 'colab_sniper_start': {
-        const spec = resolveTargetSpec(args);
-        const intervalSec = args.interval !== undefined ? Math.max(15, Math.min(300, Number(args.interval) || 30)) : undefined;
-        const res = await daemonCall('/sniper/start', {
-          body: {
-            spec,
-            interval_sec: intervalSec,
-            account_id: args.account || null,
-          },
-        });
-        if (!res?.ok) return { ok: false, error: res?.error || 'Failed to start sniper' };
-        return { ok: true, mode: 'tern-colab-daemon', queue: res.state?.sniper || null };
+      case 'colab_sniper': {
+        const action = String(args.action || 'status').trim().toLowerCase();
+        return await runSniperAction(action, args);
       }
 
-      case 'colab_sniper_stop': {
-        const res = await daemonCall('/sniper/stop', { method: 'POST' });
-        if (!res?.ok) return { ok: false, error: res?.error || 'Failed to stop sniper' };
-        return { ok: true, mode: 'tern-colab-daemon', queue: res.state?.sniper || null };
-      }
-
-      case 'colab_sniper_status': {
-        const res = await daemonCall('/state', { method: 'GET' });
-        if (!res?.ok) return { ok: false, error: res?.error || 'Failed to read sniper status' };
-        return { ok: true, mode: 'tern-colab-daemon', queue: res.state?.sniper || null };
-      }
+      // Legacy aliases for backwards compatibility with older prompts/sessions
+      case 'colab_sniper_start':
+        return await runSniperAction('start', args);
+      case 'colab_sniper_stop':
+        return await runSniperAction('stop', args);
+      case 'colab_sniper_status':
+        return await runSniperAction('status', args);
 
       case 'colab_runtime_keepalive': {
         let lastRes = null;
         if (typeof args.enabled === 'boolean') {
           lastRes = await daemonCall('/config', { body: { keep_alive_enabled: args.enabled } });
           if (!lastRes?.ok) {
-            return { ok: false, mode: 'tern-colab-daemon', error: lastRes?.error || 'Failed to update keep-alive config' };
+            return { ok: false, error: lastRes?.error || 'Failed to update keep-alive config' };
           }
         }
         if (args.trigger !== false) {
@@ -298,11 +410,10 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
         }
         return {
           ok: Boolean(lastRes?.ok),
-          mode: 'tern-colab-daemon',
           pinged: lastRes?.pinged ?? null,
           ws_summary: lastRes?.ws_summary || '',
           keep_alive: lastRes?.state?.keep_alive || null,
-          error: lastRes?.error || '',
+          ...(lastRes?.error ? { error: lastRes.error } : {}),
         };
       }
 
@@ -313,12 +424,14 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
           body: { name: raw, account_id: args.account || null },
           timeoutMs: 30_000,
         });
-        if (!res?.ok) return { ok: false, error: res?.error || 'Failed to delete runtime' };
+        if (!res?.ok) {
+          const errMsg = res?.error || 'Failed to delete runtime';
+          return { ok: false, error: errMsg, ...classifyErrorHint(errMsg) };
+        }
         return {
           ok: true,
-          mode: 'tern-colab-daemon',
           deleted: raw,
-          all_runtimes: res.state?.all_runtimes || res.state?.runtimes || [],
+          remaining_runtimes: (res.state?.all_runtimes || res.state?.runtimes || []).map(summarizeRuntime),
         };
       }
 
@@ -332,10 +445,9 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
           if (!res?.ok) return { ok: false, error: res?.error || 'Proxy detect failed' };
           return {
             ok: true,
-            mode: 'tern-colab-daemon',
             recommended: res.recommended || null,
             candidates: res.candidates || [],
-            proxy: res.state?.proxy || null,
+            proxy_mode: res.state?.proxy?.effective_mode || 'direct',
           };
         }
         if (action === 'test') {
@@ -345,7 +457,6 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
           });
           return {
             ok: Boolean(res?.ok),
-            mode: 'tern-colab-daemon',
             test: {
               ok: Boolean(res?.ok),
               mode: res?.mode || '',
@@ -353,12 +464,11 @@ export function createSniperMcpServer({ daemonCall = callDaemon } = {}) {
               latency_ms: res?.latency_ms ?? null,
               error: res?.error || '',
             },
-            proxy: res?.state?.proxy || null,
           };
         }
         const res = await daemonCall('/state', { method: 'GET' });
         if (!res?.ok) return { ok: false, error: res?.error || 'Failed to read proxy status' };
-        return { ok: true, mode: 'tern-colab-daemon', proxy: res.state?.proxy || null };
+        return { ok: true, proxy: res.state?.proxy || null };
       }
 
       default:

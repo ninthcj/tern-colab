@@ -321,6 +321,7 @@ export function startDaemon({
     if (!acc) throw new Error('No Colab account signed in');
     const spec = normalizeSpec(rawSpec);
     const label = formatSpecLabel(spec);
+    const beforeNames = new Set((overview?.all_runtimes || overview?.runtimes || []).map((r) => r.name));
     let op = await client.createRuntime(spec, acc.id);
     if (op.name && !op.done) {
       op = await waitOperation(op.name, acc.id);
@@ -328,8 +329,14 @@ export function startDaemon({
     if (op.error) {
       throw new Error(op.error.message || `Failed to create ${label}`);
     }
-    const state = await refreshOverview();
-    return { ok: true, label, account_id: acc.id, state };
+    const createdName = String(op.response?.name || '');
+    const state = await refreshOverview({ force: true });
+    const allRts = state.all_runtimes || state.runtimes || [];
+    const createdRuntime =
+      (createdName && allRts.find((r) => r.name === createdName)) ||
+      allRts.find((r) => r.account_id === acc.id && !beforeNames.has(r.name)) ||
+      (createdName ? { name: createdName, label, account_id: acc.id, state: 'RUNNING' } : null);
+    return { ok: true, label, account_id: acc.id, runtime: createdRuntime, state };
   }
 
   async function startSniper(rawSpec, intervalSec, accountId = null) {

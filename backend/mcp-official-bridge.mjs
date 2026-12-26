@@ -14,6 +14,17 @@ import { createColabProxyFetcher } from './proxy.mjs';
 import { createStore, getDataDir } from './store.mjs';
 
 const DEFAULT_COLAB_MCP_URL = process.env.COLAB_MCP_URL || 'https://colaboratory.googleapis.com/mcp';
+const EXPOSE_ALL_OFFICIAL_TOOLS = process.env.COLAB_MCP_EXPOSE_ALL === '1';
+// Management tools (create/delete runtime, subscription, specs) live in colab-panel-sniper
+// to avoid schema bloat and keep multi-account / sniper / keep-alive routing single-source.
+const EXECUTION_TOOLS = new Set([
+  'list_runtimes',
+  'get_runtime',
+  'list_sessions',
+  'create_session',
+  'delete_session',
+  'execute_code',
+]);
 
 function validateMcpUrl(rawUrl) {
   const parsed = new URL(rawUrl);
@@ -62,11 +73,14 @@ export function normalizeToolCallRequest(msg) {
   };
 }
 
-export function normalizeToolsListResponse(res) {
+export function normalizeToolsListResponse(res, { exposeAll = EXPOSE_ALL_OFFICIAL_TOOLS } = {}) {
   const tools = res?.result?.tools;
   if (!Array.isArray(tools)) return res;
   let changed = false;
-  const nextTools = tools.map((tool) => {
+  const filtered = exposeAll ? tools : tools.filter((t) => !t?.name || EXECUTION_TOOLS.has(t.name));
+  if (filtered.length !== tools.length) changed = true;
+
+  const nextTools = filtered.map((tool) => {
     if (tool?.name !== 'execute_code' || !tool.inputSchema || typeof tool.inputSchema !== 'object') {
       return tool;
     }

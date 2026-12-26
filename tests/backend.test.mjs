@@ -458,6 +458,10 @@ test('MCP servers (official bridge & sniper MCP) handle initialize, tools/list, 
                       properties: { code: { type: 'string' }, executionId: { type: 'string' } },
                     },
                   },
+                  {
+                    name: 'create_runtime',
+                    inputSchema: { type: 'object', properties: {} },
+                  },
                 ],
               },
             }
@@ -475,6 +479,9 @@ test('MCP servers (official bridge & sniper MCP) handle initialize, tools/list, 
     await bridge.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, (m) => out.push(m));
     assert.equal(seenHeaders.Authorization, 'Bearer mcp-tok');
     assert.equal(seenHeaders['X-Goog-User-Project'], 'proj-mcp');
+    // Overlapping management tool (create_runtime) filtered out; only execute_code remains
+    assert.equal(out[0].result.tools.length, 1);
+    assert.equal(out[0].result.tools[0].name, 'execute_code');
     assert.deepEqual(out[0].result.tools[0].inputSchema.required, ['code']);
 
     await bridge.handleMessage(
@@ -493,7 +500,16 @@ test('MCP servers (official bridge & sniper MCP) handle initialize, tools/list, 
           return { ok: true, pinged: 1, ws_summary: 'A100:execute_silent', state: { keep_alive: { enabled: true, runs: 2 } } };
         }
         if (endpoint === '/runtimes/create') {
-          return { ok: true, label: 'L4 Standard', account_id: 'bob@example.com', state: { all_runtimes: [] } };
+          if (opts.body.spec.accelerator === 'H100') {
+            return { ok: false, error: 'RESOURCE_EXHAUSTED: no capacity' };
+          }
+          return {
+            ok: true,
+            label: 'L4 Standard',
+            account_id: 'bob@example.com',
+            runtime: { name: 'runtimes/rt-l4-new', label: 'L4 Standard', state: 'RUNNING', region: 'us-central1-a' },
+            state: { all_runtimes: [] },
+          };
         }
         return { ok: true, state: { proxy: { effective_mode: 'direct' } } };
       },
@@ -502,7 +518,9 @@ test('MCP servers (official bridge & sniper MCP) handle initialize, tools/list, 
     const sniperOut = [];
     await sniperMcp.handleMessage({ jsonrpc: '2.0', id: 10, method: 'tools/list' }, (m) => sniperOut.push(m));
     const toolNames = sniperOut[0].result.tools.map((t) => t.name);
+    assert.equal(toolNames.length, 8);
     assert.ok(toolNames.includes('colab_runtime_create'));
+    assert.ok(toolNames.includes('colab_sniper'));
     assert.ok(toolNames.includes('colab_proxy_status'));
 
     await sniperMcp.handleMessage(
@@ -516,6 +534,24 @@ test('MCP servers (official bridge & sniper MCP) handle initialize, tools/list, 
     );
     assert.equal(calls[0].endpoint, '/runtimes/create');
     assert.equal(calls[0].opts.body.account_id, 'bob@example.com');
+    const createdParsed = JSON.parse(sniperOut[1].result.content[0].text);
+    assert.equal(createdParsed.runtime.name, 'runtimes/rt-l4-new');
+    assert.match(createdParsed.next_action, /create_session/);
+
+    // Actionable retryable hint on capacity error
+    await sniperMcp.handleMessage(
+      {
+        jsonrpc: '2.0',
+        id: 111,
+        method: 'tools/call',
+        params: { name: 'colab_runtime_create', arguments: { accelerator: 'H100' } },
+      },
+      (m) => sniperOut.push(m)
+    );
+    const errParsed = JSON.parse(sniperOut[2].result.content[0].text);
+    assert.equal(errParsed.ok, false);
+    assert.equal(errParsed.retryable, true);
+    assert.match(errParsed.next_action, /colab_sniper/);
 
     await sniperMcp.handleMessage(
       {
@@ -526,7 +562,7 @@ test('MCP servers (official bridge & sniper MCP) handle initialize, tools/list, 
       },
       (m) => sniperOut.push(m)
     );
-    const kaParsed = JSON.parse(sniperOut[2].result.content[0].text);
+    const kaParsed = JSON.parse(sniperOut[3].result.content[0].text);
     assert.equal(kaParsed.ok, true);
     assert.equal(kaParsed.keep_alive.runs, 2);
 
